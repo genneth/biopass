@@ -27,8 +27,9 @@ IRLivenessResult checkAntispoofByIRCamera(ICameraCaptureSession* ir_camera_sessi
     return {};
   }
   if (!ir_as_model) {
-    spdlog::error("FaceAuth: IR liveness check — FaceAntiSpoofing model is null");
-    return {};
+    spdlog::debug(
+        "FaceAuth: IR liveness check — no anti-spoofing model provided (pulse_only mode); "
+        "model scoring disabled");
   }
 
   // Helper lambda: capture one IR frame from an open session or new session.
@@ -116,6 +117,8 @@ IRLivenessResult checkAntispoofByIRCamera(ICameraCaptureSession* ir_camera_sessi
 
     std::vector<ImageRGB> ir_faces;
     std::vector<int> ir_face_frame_indices;
+    ImageRGB best_face;
+    float best_face_conf = 0.0f;
     std::vector<ir_liveness::FrameStats> pulse_stats;
     ir_liveness::PulseValidationResult pulse_result;
     for (int attempt = 0; attempt < kMaxIrFrameSelectionAttempts; ++attempt) {
@@ -184,6 +187,10 @@ IRLivenessResult checkAntispoofByIRCamera(ICameraCaptureSession* ir_camera_sessi
           } else {
             ir_faces.push_back(best_detection.image);
             ir_face_frame_indices.push_back(pulse_frame_index);
+            if (max_conf > best_face_conf) {
+              best_face_conf = max_conf;
+              best_face = best_detection.image;
+            }
             if (debug_enabled) {
               saveFailedFace(username, best_detection.image, "ir_selected_crop");
               saveFailedFace(username, resizeImage(best_detection.image, 128, 128),
@@ -250,7 +257,14 @@ IRLivenessResult checkAntispoofByIRCamera(ICameraCaptureSession* ir_camera_sessi
         pulse_result.transition_count, pulse_result.mean_swing,
         pulse_result.pulse_span_frames * kIrFrameSelectionIntervalMs);
 
-    return {true, checkAntispoofByIRCrops(ir_faces, ir_as_model, username, debug_enabled)};
+    IRLivenessResult result;
+    result.face_presence_confirmed = true;
+    result.best_face = best_face;
+    result.best_face_conf = best_face_conf;
+    result.model_passed =
+        ir_as_model ? checkAntispoofByIRCrops(ir_faces, ir_as_model, username, debug_enabled)
+                    : false;
+    return result;
   } catch (const std::exception& e) {
     spdlog::warn("FaceAuth: IR liveness check — frame selection error: {}", e.what());
     return {};

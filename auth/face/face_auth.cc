@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "antispoof_check.h"
+#include "antispoof_policy.h"
 #include "camera_capture.h"
 #include "debug_image_io.h"
 #include "face_as.h"
@@ -99,7 +100,11 @@ void FaceAuth::beginAuthenticationSession() {
     }
   }
 
-  if (ir_enabled && !ir_antispoof_ && as_model_exists) {
+  // pulse_only mode never consults the IR anti-spoofing model — skip loading it.
+  const bool ir_model_wanted =
+      parseIrAntispoofMode(face_config_.anti_spoofing.ir_antispoof_mode) !=
+      IrAntispoofMode::PulseOnly;
+  if (ir_enabled && ir_model_wanted && !ir_antispoof_ && as_model_exists) {
     try {
       ir_antispoof_ = std::make_unique<FaceAntiSpoofing>(asModelPath, 128, asThreshold);
       spdlog::debug("FaceAuth: IR anti-spoofing model cached");

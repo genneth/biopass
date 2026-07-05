@@ -21,6 +21,7 @@ namespace {
 struct AntiSpoofMethodResult {
   bool passed = false;
   bool ir_presence_confirmed = false;
+  IRLivenessResult ir;
 };
 
 struct AntiSpoofTask {
@@ -79,10 +80,15 @@ bool checkAntiSpoofByAIModel(const FaceMethodConfig& faceCfg, const std::string&
 bool checkAntiSpoof(const FaceMethodConfig& face_config, const std::string& username,
                     const Detection& rgb_det, const AuthConfig& config,
                     ICameraCaptureSession* ir_camera_session, FaceAntiSpoofing* rgb_as_model,
-                    FaceDetection* ir_det_model, FaceAntiSpoofing* ir_as_model) {
+                    FaceDetection* ir_det_model, FaceAntiSpoofing* ir_as_model,
+                    IRLivenessResult* ir_result_out) {
   const bool ai_enabled = face_config.anti_spoofing.enable;
   const bool ir_enabled = face_config.anti_spoofing.ir_camera.has_value() &&
                           !face_config.anti_spoofing.ir_camera->empty();
+  const IrAntispoofMode mode = parseIrAntispoofMode(face_config.anti_spoofing.ir_antispoof_mode);
+  // pulse_only satisfies the IR leg with presence + validated pulse; the
+  // anti-spoofing model is neither required nor loaded for it.
+  const bool ir_model_required = mode != IrAntispoofMode::PulseOnly;
 
   if (!ai_enabled && !ir_enabled) {
     spdlog::debug("FaceAuth: Anti-spoofing methods are disabled, skipping checks");
@@ -121,7 +127,8 @@ bool checkAntiSpoof(const FaceMethodConfig& face_config, const std::string& user
       spdlog::error("FaceAuth: IR liveness check — detection model not found: {}", detection_model);
       valid_models = false;
     }
-    if (!ir_as_model && (antispoof_model.empty() || !std::ifstream(antispoof_model).good())) {
+    if (ir_model_required && !ir_as_model &&
+        (antispoof_model.empty() || !std::ifstream(antispoof_model).good())) {
       spdlog::error("FaceAuth: IR liveness check — anti-spoofing model not found: {}",
                     antispoof_model);
       valid_models = false;
@@ -146,7 +153,7 @@ bool checkAntiSpoof(const FaceMethodConfig& face_config, const std::string& user
                                                          std::vector<std::string>{"face"}, 0.05f);
               det = temp_det.get();
             }
-            if (!as) {
+            if (!as && ir_model_required) {
               temp_as =
                   std::make_unique<FaceAntiSpoofing>(antispoof_model, 128, antispoof_threshold);
               as = temp_as.get();
@@ -155,7 +162,8 @@ bool checkAntiSpoof(const FaceMethodConfig& face_config, const std::string& user
             const IRLivenessResult result = checkAntispoofByIRCamera(
                 ir_camera_session, ir_camera_path, det, as, warmup_delay_ms, min_face_area_ratio,
                 username_copy, debug_enabled);
-            return AntiSpoofMethodResult{result.model_passed, result.face_presence_confirmed};
+            return AntiSpoofMethodResult{result.model_passed, result.face_presence_confirmed,
+                                         result};
           })));
     }
   }
@@ -183,6 +191,9 @@ bool checkAntiSpoof(const FaceMethodConfig& face_config, const std::string& user
     } else if (task.name == "IR") {
       ir_model_passed = result.passed;
       ir_presence_confirmed = result.ir_presence_confirmed;
+      if (ir_result_out) {
+        *ir_result_out = result.ir;
+      }
     }
 
     if (result.passed) {
@@ -193,10 +204,9 @@ bool checkAntiSpoof(const FaceMethodConfig& face_config, const std::string& user
     }
   }
 
-  const IrAntispoofMode mode = parseIrAntispoofMode(face_config.anti_spoofing.ir_antispoof_mode);
   const bool passed = evaluateAntiSpoofPolicy(mode, ai_enabled, ai_passed, ir_enabled,
                                               ir_presence_confirmed, ir_model_passed);
-  const char* mode_name = mode == IrAntispoofMode::Strict ? "strict" : "balanced";
+  const std::string mode_name = normalizeIrAntispoofMode(face_config.anti_spoofing.ir_antispoof_mode);
 
   if (!passed) {
     spdlog::error("FaceAuth: Anti-spoofing failed (mode={}, passed_methods={}/{}, ir_presence={})",
