@@ -9,6 +9,9 @@
 # CMake source tree is the auth/ subdirectory
 %global _vpath_srcdir auth
 
+# PAM modules are private: never export library Provides for them
+%global __provides_exclude_from ^%{_libdir}/security/.*\\.so$
+
 Name:           biopass
 Version:        0^git%{commitdate}.%{shortcommit}
 Release:        1%{?dist}
@@ -61,9 +64,6 @@ tar -xzf %{SOURCE1}
 
 %install
 %cmake_install
-# PAM module naming convention (pam_*.so)
-mv %{buildroot}%{_libdir}/security/libbiopass_pam.so \
-   %{buildroot}%{_libdir}/security/pam_biopass.so
 # ONNX models (arch-independent data)
 install -Dm0644 auth/face/models/*.onnx -t %{buildroot}%{_datadir}/%{name}/models/
 # openpnp-capture is linked statically; drop its exported devel artifacts
@@ -74,6 +74,8 @@ rm -rf %{buildroot}%{_includedir}/openpnp-capture.h \
 %check
 %ctest
 
+# rpmlint: E pam-unauthorized-module is expected (whitelist-based check;
+# fine for a locally-built module), W no-manual-page accepted.
 %files
 %license LICENSE
 %doc README.md docs/PAM.md

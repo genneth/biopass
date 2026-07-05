@@ -26,6 +26,8 @@ else()
     set(BIOPASS_INTERNAL_LIB_TYPE STATIC)
 endif()
 
+include(GNUInstallDirs)
+
 # Export Face Includes dynamically from Source
 set(FaceDetection_INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/face/detection)
 set(FaceRecognition_INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/face/recognition)
@@ -46,7 +48,6 @@ if(BUILD_TESTS)
     add_subdirectory(test/unit)
 endif()
 
-include(GNUInstallDirs)
 if(BIOPASS_SHARED_INTERNAL_LIBS)
     install(
         TARGETS biopass_det biopass_reg biopass_as

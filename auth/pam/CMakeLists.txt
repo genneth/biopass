@@ -2,6 +2,7 @@ set(PAM biopass_pam)
 add_library(${PAM} SHARED
     pam.cc
 )
+set_target_properties(${PAM} PROPERTIES PREFIX "" OUTPUT_NAME "pam_biopass")
 
 # The PAM module is now lightweight and only needs basic PAM headers
 target_link_libraries(${PAM}
