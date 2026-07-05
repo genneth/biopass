@@ -24,6 +24,14 @@ constexpr int kIrCaptureWarmupFrames = 5;
 constexpr int kIrCaptureTimeoutMs = 3000;
 constexpr int kIrCapturePollIntervalMs = 10;
 
+// Unified IR mode: the primary camera IS the IR camera (single-stream hardware,
+// or an IR-only setup). One V4L2 GREY session feeds both the liveness check and
+// the recognition probe; no RGB session is ever opened.
+bool unifiedIrMode(const FaceMethodConfig& config) {
+  return config.camera.has_value() && config.anti_spoofing.ir_camera.has_value() &&
+         *config.camera == *config.anti_spoofing.ir_camera;
+}
+
 }  // namespace
 
 FaceAuth::FaceAuth(const FaceMethodConfig& config) : face_config_(config) {}
@@ -31,7 +39,9 @@ FaceAuth::FaceAuth(const FaceMethodConfig& config) : face_config_(config) {}
 bool FaceAuth::isAvailable() const { return checkCameraAvailability(face_config_.camera); }
 
 void FaceAuth::beginAuthenticationSession() {
-  if (!camera_session_) {
+  // In unified IR mode the device is single-stream: opening a second (RGB)
+  // session on it would starve the IR session.
+  if (!unifiedIrMode(face_config_) && !camera_session_) {
     camera_session_ = openCameraSession(face_config_.camera);
   }
 
@@ -127,15 +137,32 @@ void FaceAuth::endAuthenticationSession() {
 
 AuthResult FaceAuth::authenticate(const std::string& username, const AuthConfig& config,
                                   std::atomic<bool>* cancel_signal) {
-  if (!camera_session_) {
-    camera_session_ = openCameraSession(face_config_.camera);
-  }
-  if (!camera_session_ || !camera_session_->isOpen()) {
-    spdlog::error("FaceAuth: Could not open camera");
-    if (!checkCameraAvailability(face_config_.camera)) {
-      return AuthResult::Unavailable;
+  const bool unified_ir = unifiedIrMode(face_config_);
+
+  if (unified_ir) {
+    if (!ir_camera_session_ || !ir_camera_session_->isOpen()) {
+      ir_camera_session_ =
+          openCameraSession(*face_config_.anti_spoofing.ir_camera, CameraCaptureFormat::V4L2Grey,
+                            kIrCaptureWarmupFrames, kIrCaptureTimeoutMs, kIrCapturePollIntervalMs);
     }
-    return AuthResult::Retry;
+    if (!ir_camera_session_ || !ir_camera_session_->isOpen()) {
+      spdlog::error("FaceAuth: Could not open IR camera (unified IR mode)");
+      if (!checkCameraAvailability(face_config_.anti_spoofing.ir_camera)) {
+        return AuthResult::Unavailable;
+      }
+      return AuthResult::Retry;
+    }
+  } else {
+    if (!camera_session_) {
+      camera_session_ = openCameraSession(face_config_.camera);
+    }
+    if (!camera_session_ || !camera_session_->isOpen()) {
+      spdlog::error("FaceAuth: Could not open camera");
+      if (!checkCameraAvailability(face_config_.camera)) {
+        return AuthResult::Unavailable;
+      }
+      return AuthResult::Retry;
+    }
   }
 
   std::vector<std::string> enrolledFaces = biopass::listFaces(username);
@@ -145,7 +172,7 @@ AuthResult FaceAuth::authenticate(const std::string& username, const AuthConfig&
   }
 
   // Check if cached models are available
-  if (!rgb_detector_ || !face_recognition_) {
+  if ((unified_ir ? !ir_detector_ : !rgb_detector_) || !face_recognition_) {
     spdlog::error("FaceAuth: Models not initialized in session");
     return AuthResult::Unavailable;
   }
@@ -154,20 +181,25 @@ AuthResult FaceAuth::authenticate(const std::string& username, const AuthConfig&
     return AuthResult::Failure;
   }
 
-  ImageRGB loginFace = camera_session_->capture();
-  if (loginFace.empty()) {
-    spdlog::error("FaceAuth: Could not read frame");
-    camera_session_.reset();
-    return AuthResult::Retry;
-  }
+  Detection probe_detection(-1, "", 0.0f, Box{}, ImageRGB{});
+  ImageRGB face;
+  if (!unified_ir) {
+    ImageRGB loginFace = camera_session_->capture();
+    if (loginFace.empty()) {
+      spdlog::error("FaceAuth: Could not read frame");
+      camera_session_.reset();
+      return AuthResult::Retry;
+    }
 
-  std::vector<Detection> detectedImages = rgb_detector_->inference(loginFace);
-  if (detectedImages.empty()) {
-    spdlog::error("FaceAuth: No face detected");
-    return AuthResult::Retry;
-  }
+    std::vector<Detection> detectedImages = rgb_detector_->inference(loginFace);
+    if (detectedImages.empty()) {
+      spdlog::error("FaceAuth: No face detected");
+      return AuthResult::Retry;
+    }
 
-  ImageRGB face = detectedImages[0].image;
+    probe_detection = detectedImages[0];
+    face = probe_detection.image;
+  }
 
   if (face_config_.anti_spoofing.ir_camera.has_value() &&
       !face_config_.anti_spoofing.ir_camera->empty() &&
@@ -177,19 +209,38 @@ AuthResult FaceAuth::authenticate(const std::string& username, const AuthConfig&
                           kIrCaptureWarmupFrames, kIrCaptureTimeoutMs, kIrCapturePollIntervalMs);
   }
 
+  // The RGB AI anti-spoofing leg needs an RGB frame; in unified IR mode none exists.
+  FaceMethodConfig effective_config = face_config_;
+  if (unified_ir && effective_config.anti_spoofing.enable) {
+    spdlog::warn("FaceAuth: unified IR mode — RGB AI anti-spoofing disabled (no RGB frame exists)");
+    effective_config.anti_spoofing.enable = false;
+  }
+
   // NOTE on thread safety: checkAntiSpoof launches async tasks that use the
   // raw pointers below. The function blocks on all task futures before
   // returning, so the pointed-to objects remain alive for the entire call.
   // Do NOT add early-return logic inside checkAntiSpoof without ensuring all
   // async tasks have completed first — otherwise ir_camera_session_.reset()
   // below would cause a use-after-free in the IR capture thread.
-  if (!checkAntiSpoof(face_config_, username, detectedImages[0], config, ir_camera_session_.get(),
-                      rgb_antispoof_.get(), ir_detector_.get(), ir_antispoof_.get())) {
+  IRLivenessResult ir_result;
+  if (!checkAntiSpoof(effective_config, username, probe_detection, config,
+                      ir_camera_session_.get(), rgb_antispoof_.get(), ir_detector_.get(),
+                      ir_antispoof_.get(), &ir_result)) {
     spdlog::warn("FaceAuth: Anti-spoofing failed — returning Failure (no retry allowed)");
     // Always tear down the IR session so a subsequent call cannot reuse a
     // partially-warmed camera to bypass the check.
     ir_camera_session_.reset();
     return AuthResult::Failure;
+  }
+
+  if (unified_ir) {
+    if (ir_result.best_face.empty()) {
+      spdlog::error("FaceAuth: unified IR mode — no usable IR face crop for recognition");
+      return AuthResult::Retry;
+    }
+    spdlog::debug("FaceAuth: unified IR mode — recognition probe from IR (conf={:.4f})",
+                  ir_result.best_face_conf);
+    face = ir_result.best_face;
   }
 
   // Match against all enrolled faces — succeed if any match.
