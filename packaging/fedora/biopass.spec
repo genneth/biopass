@@ -25,6 +25,8 @@ BuildRequires:  cmake >= 3.22
 BuildRequires:  gcc-c++
 BuildRequires:  make
 BuildRequires:  cli11-devel
+# openpnp-capture's linux backend links gio/gobject for device enumeration
+BuildRequires:  glib2-devel
 BuildRequires:  onnxruntime-devel
 BuildRequires:  pam-devel
 BuildRequires:  spdlog-devel
