@@ -22,6 +22,10 @@ bool expectedPolicy(biopass::IrAntispoofMode mode, bool ai_enabled, bool ai_pass
   if (ai_enabled && !ir_enabled) {
     return ai_passed;
   }
+  if (mode == biopass::IrAntispoofMode::PulseOnly) {
+    // Presence is only confirmed upstream after pulse validation; it suffices alone.
+    return ir_presence_confirmed;
+  }
   if (!ai_enabled && ir_enabled) {
     return ir_presence_confirmed && ir_model_passed;
   }
@@ -32,6 +36,18 @@ bool expectedPolicy(biopass::IrAntispoofMode mode, bool ai_enabled, bool ai_pass
     return ai_passed && ir_model_passed;
   }
   return ai_passed || ir_model_passed;
+}
+
+std::string modeName(biopass::IrAntispoofMode mode) {
+  switch (mode) {
+    case biopass::IrAntispoofMode::Strict:
+      return "strict";
+    case biopass::IrAntispoofMode::PulseOnly:
+      return "pulse_only";
+    case biopass::IrAntispoofMode::Balanced:
+      break;
+  }
+  return "balanced";
 }
 
 void testModeParsing() {
@@ -48,12 +64,17 @@ void testModeParsing() {
   expect(biopass::normalizeIrAntispoofMode("strict") == "strict", "strict normalization is stable");
   expect(biopass::normalizeIrAntispoofMode("invalid") == "balanced",
          "invalid normalization produces balanced");
+  expect(biopass::parseIrAntispoofMode("pulse_only") == IrAntispoofMode::PulseOnly,
+         "pulse_only parses as PulseOnly");
+  expect(biopass::normalizeIrAntispoofMode("pulse_only") == "pulse_only",
+         "pulse_only normalization is stable");
 }
 
 void testExhaustivePolicyMatrix() {
   using biopass::IrAntispoofMode;
 
-  for (const auto mode : {IrAntispoofMode::Balanced, IrAntispoofMode::Strict}) {
+  for (const auto mode :
+       {IrAntispoofMode::Balanced, IrAntispoofMode::Strict, IrAntispoofMode::PulseOnly}) {
     for (int ai_enabled = 0; ai_enabled <= 1; ++ai_enabled) {
       for (int ai_passed = 0; ai_passed <= 1; ++ai_passed) {
         for (int ir_enabled = 0; ir_enabled <= 1; ++ir_enabled) {
@@ -64,8 +85,7 @@ void testExhaustivePolicyMatrix() {
               const bool expected =
                   expectedPolicy(mode, ai_enabled, ai_passed, ir_enabled, ir_presence, ir_model);
               expect(actual == expected,
-                     "policy matrix mismatch for mode=" +
-                         std::string(mode == IrAntispoofMode::Strict ? "strict" : "balanced") +
+                     "policy matrix mismatch for mode=" + modeName(mode) +
                          " ai_enabled=" + std::to_string(ai_enabled) + " ai_passed=" +
                          std::to_string(ai_passed) + " ir_enabled=" + std::to_string(ir_enabled) +
                          " ir_presence=" + std::to_string(ir_presence) +
@@ -81,7 +101,8 @@ void testExhaustivePolicyMatrix() {
 void testSecurityInvariants() {
   using biopass::IrAntispoofMode;
 
-  for (const auto mode : {IrAntispoofMode::Balanced, IrAntispoofMode::Strict}) {
+  for (const auto mode :
+       {IrAntispoofMode::Balanced, IrAntispoofMode::Strict, IrAntispoofMode::PulseOnly}) {
     for (int ai_passed = 0; ai_passed <= 1; ++ai_passed) {
       for (int ir_model = 0; ir_model <= 1; ++ir_model) {
         expect(!biopass::evaluateAntiSpoofPolicy(mode, true, ai_passed, true, false, ir_model),
@@ -89,6 +110,17 @@ void testSecurityInvariants() {
       }
     }
   }
+
+  for (int ai_passed = 0; ai_passed <= 1; ++ai_passed) {
+    for (int ir_model = 0; ir_model <= 1; ++ir_model) {
+      expect(biopass::evaluateAntiSpoofPolicy(IrAntispoofMode::PulseOnly, false, ai_passed, true,
+                                              true, ir_model),
+             "pulse_only accepts confirmed presence regardless of model verdicts");
+    }
+  }
+  expect(!biopass::evaluateAntiSpoofPolicy(IrAntispoofMode::PulseOnly, false, false, true, false,
+                                           true),
+         "pulse_only still requires confirmed presence");
 
   expect(biopass::evaluateAntiSpoofPolicy(IrAntispoofMode::Balanced, true, false, true, true, true),
          "balanced accepts a strong IR result when RGB AI transiently fails");
