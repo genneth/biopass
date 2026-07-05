@@ -111,6 +111,23 @@ Relative-to-dark-baseline with an absolute floor:
 - Molly config at `~/.config/com.ticklab.biopass/config.yaml`.
 - `ALMON-HANDOFF.md`: what to install where, suggested PAM line, rollback story.
 
+## Results addendum (2026-07-05, live validation on molly)
+
+- **Enrollment:** 10 IR references (5-pose cycle × 2 distances) via `enroll-ir`; det conf
+  0.82–0.84, area 0.065–0.072. Initial 5-ref near-identical-pose enrollment was
+  insufficient (12/20 then 17/20) — reference diversity, not the threshold, was the
+  main lever.
+- **Recognition threshold:** 0.75 in molly config (spec-sanctioned fallback; observed
+  genuine scores 0.70–0.81 vs same-day IR enrollment at 0.8 default).
+- **Acceptance eval: 20/20 passed, min 1.04 s / median 1.07 s / max 1.17 s** — every
+  run first-attempt. Posture variation (leaning back): 5/5 at identical timings.
+- **Phone-screen replay: 0/3 authenticated** — every attempt died at
+  `only 0 usable IR face(s)`; screens emit no IR, as designed. Printed-photo attack
+  remains out of scope (convenience-grade).
+- Intermittent secondary failure mode observed pre-tuning: "usable IR face frames did
+  not bracket a valid dark pulse frame" (~2/12 windows). Vanished from results at
+  first-attempt success rates; worth revisiting only if reliability regresses.
+
 ## Risks
 
 - Based on unmerged PR #108; upstream drift means rebase work if we later upstream. Accepted.

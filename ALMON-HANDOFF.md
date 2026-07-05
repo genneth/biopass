@@ -1,7 +1,8 @@
 # molly IR unlock — handoff to almon
 
-> Status: **code-complete, hardware-verified without a user; awaiting live-face
-> validation (Task 7)**. Do not install until this file says "validated".
+> Status: **VALIDATED** (2026-07-05 live-face run: eval 20/20 at median 1.07 s;
+> posture 5/5; phone-screen replay correctly rejected 0/3 — details in the spec's
+> Results addendum). Ready for almon to evaluate installation.
 > Produced by the biopass workstream, 2026-07-05. Design + plan:
 > `docs/superpowers/specs/2026-07-05-molly-ir-unlock-design.md`,
 > `docs/superpowers/plans/2026-07-05-molly-ir-unlock.md`.
@@ -27,10 +28,12 @@ Rebuild: `toolbox run -c dev cmake --build auth/build -j8` (configured with `-DB
 
 - Config: `~/.config/com.ticklab.biopass/config.yaml` — unified IR mode
   (`camera == ir_camera == /dev/video2`, `ir_antispoof_mode: pulse_only`,
-  `ir_min_face_area_ratio: 0.03`, RGB AI anti-spoof off). Model paths point into
-  this worktree — **if artifacts move to /usr, update these paths**.
-- Enrollment: `~/.local/share/com.ticklab.biopass/faces/ir_*.png` (5 IR pose
-  crops; created by Task 7's `enroll-ir` run, may not exist yet).
+  `ir_min_face_area_ratio: 0.03`, `recognition.threshold: 0.75`, RGB AI
+  anti-spoof off). Model paths point into this worktree — **if artifacts move
+  to /usr, update these paths**.
+- Enrollment: `~/.local/share/com.ticklab.biopass/faces/ir_0..9.png` — 10 IR
+  references (5-pose cycle at two distances). Reference diversity matters:
+  10 varied refs took the eval from 12/20 to 20/20.
 
 ## Install story (almon's call, in order of increasing risk)
 
