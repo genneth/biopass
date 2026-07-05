@@ -59,8 +59,9 @@ void FaceAuth::beginAuthenticationSession() {
   std::string recogModelPath = face_config_.recognition.model;
   std::string detectModelPath = face_config_.detection.model;
 
-  // Cache RGB face detector (always needed for face authentication)
-  if (!rgb_detector_ && std::ifstream(detectModelPath).good()) {
+  // Cache RGB face detector (not used in unified IR mode, where the IR detector
+  // provides the recognition probe)
+  if (!unifiedIrMode(face_config_) && !rgb_detector_ && std::ifstream(detectModelPath).good()) {
     try {
       rgb_detector_ = std::make_unique<FaceDetection>(
           detectModelPath, 640, std::vector<std::string>{"face"}, face_config_.detection.threshold);
@@ -236,6 +237,9 @@ AuthResult FaceAuth::authenticate(const std::string& username, const AuthConfig&
   if (unified_ir) {
     if (ir_result.best_face.empty()) {
       spdlog::error("FaceAuth: unified IR mode — no usable IR face crop for recognition");
+      // Tear down the session like the anti-spoof failure path: the retry
+      // revalidates presence and pulse from a fresh camera state.
+      ir_camera_session_.reset();
       return AuthResult::Retry;
     }
     spdlog::debug("FaceAuth: unified IR mode — recognition probe from IR (conf={:.4f})",

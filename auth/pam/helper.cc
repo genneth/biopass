@@ -293,17 +293,49 @@ int migrateConfig(const std::string& username) {
 // illuminated-frame selection as the IR liveness path so references are
 // captured under torch illumination only.
 int enrollIr(const std::string& cameraPath, const std::string& modelPath, int count,
-             std::string outputDir, float minAreaRatio) {
+             std::string outputDir, float minAreaRatio, const std::string& username) {
   namespace irl = biopass::ir_liveness;
   if (outputDir.empty()) {
-    const char* home = getenv("HOME");
-    if (!home) {
-      spdlog::error("HOME not set; pass --output-dir explicitly");
+    // Resolve like the auth path does (getpwnam), not via $HOME: under sudo,
+    // $HOME is root's and the crops would land where auth never looks.
+    std::string home;
+    if (!username.empty()) {
+      const struct passwd* pw = getpwnam(username.c_str());
+      if (!pw) {
+        spdlog::error("Unknown user '{}'", username);
+        return 1;
+      }
+      home = pw->pw_dir;
+    } else if (const char* env_home = getenv("HOME")) {
+      home = env_home;
+    } else {
+      spdlog::error("HOME not set; pass --username or --output-dir");
       return 1;
     }
-    outputDir = std::string(home) + "/.local/share/com.ticklab.biopass/faces";
+    outputDir = home + "/.local/share/com.ticklab.biopass/faces";
   }
   std::filesystem::create_directories(outputDir);
+  spdlog::info("Enrolling IR references to {}", outputDir);
+
+  // Anything already in the faces dir stays enrolled and matchable — surface it.
+  for (const auto& entry : std::filesystem::directory_iterator(outputDir)) {
+    if (!entry.is_regular_file()) {
+      continue;
+    }
+    const std::string name = entry.path().filename().string();
+    bool will_overwrite = false;
+    for (int i = 0; i < count; ++i) {
+      if (name == "ir_" + std::to_string(i) + ".png") {
+        will_overwrite = true;
+        break;
+      }
+    }
+    if (!will_overwrite) {
+      spdlog::warn("Pre-existing reference '{}' stays enrolled and matchable — remove it manually "
+                   "if unwanted",
+                   name);
+    }
+  }
 
   auto session = biopass::openCameraSession(cameraPath, biopass::CameraCaptureFormat::V4L2Grey,
                                             /*warmup_frames=*/5, /*timeout_ms=*/3000,
@@ -338,6 +370,8 @@ int enrollIr(const std::string& cameraPath, const std::string& modelPath, int co
     while (std::chrono::steady_clock::now() < deadline) {
       ImageRGB frame = session->capture();
       if (frame.empty()) {
+        // Don't busy-loop if the device stops delivering frames mid-pose.
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
         continue;
       }
       const irl::FrameStats stats = irl::calculateFrameStats(frame);
@@ -426,7 +460,7 @@ int main(int argc, char** argv) {
   migrate_cmd->add_option("--username,-u", migrateUsername, "Username to migrate")->required();
   migrate_cmd->group("");
 
-  std::string enrollCamera = "/dev/video2", enrollModel, enrollOut;
+  std::string enrollCamera = "/dev/video2", enrollModel, enrollOut, enrollUser;
   int enrollCount = 5;
   float enrollMinArea = 0.03f;
   auto enroll_cmd =
@@ -436,6 +470,8 @@ int main(int argc, char** argv) {
   enroll_cmd->add_option("--count,-n", enrollCount, "Number of poses to capture");
   enroll_cmd->add_option("--output-dir,-o", enrollOut, "Faces output dir (default: user faces dir)");
   enroll_cmd->add_option("--min-area-ratio", enrollMinArea, "Minimum face bbox area ratio");
+  enroll_cmd->add_option("--username,-u", enrollUser,
+                         "User whose faces dir receives the crops (default: $HOME's)");
 
   try {
     app.parse(argc, argv);
@@ -472,7 +508,7 @@ int main(int argc, char** argv) {
   }
 
   if (app.got_subcommand(enroll_cmd)) {
-    return enrollIr(enrollCamera, enrollModel, enrollCount, enrollOut, enrollMinArea);
+    return enrollIr(enrollCamera, enrollModel, enrollCount, enrollOut, enrollMinArea, enrollUser);
   }
 
   spdlog::error("No valid subcommand provided");

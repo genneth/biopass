@@ -90,6 +90,12 @@ bool checkAntiSpoof(const FaceMethodConfig& face_config, const std::string& user
   // anti-spoofing model is neither required nor loaded for it.
   const bool ir_model_required = mode != IrAntispoofMode::PulseOnly;
 
+  if (ai_enabled && ir_enabled && mode == IrAntispoofMode::PulseOnly) {
+    spdlog::warn(
+        "FaceAuth: ir_antispoof_mode=pulse_only — confirmed IR presence decides the outcome; "
+        "the enabled RGB AI anti-spoofing verdict cannot affect it");
+  }
+
   if (!ai_enabled && !ir_enabled) {
     spdlog::debug("FaceAuth: Anti-spoofing methods are disabled, skipping checks");
     return true;
