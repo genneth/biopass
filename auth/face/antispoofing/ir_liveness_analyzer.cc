@@ -11,7 +11,13 @@ namespace {
 constexpr int kTileColumns = 8;
 constexpr int kTileRows = 6;
 
-constexpr double kIlluminatedMeanMin = 35.0;
+// The flood torch lights the face, not the scene: absolute scene-mean gates are
+// hardware/distance-dependent (measured bright means 28–38 on a Razer Blade 16
+// 640×360 module, 13–18 at other distances). Classify relative to the darkest
+// frame seen in the window instead, with a small absolute floor to reject
+// torch-off streams.
+constexpr double kIlluminatedAbsFloorMean = 12.0;
+constexpr double kIlluminatedDarkRatio = 2.5;
 constexpr int kIlluminatedMaxMin = 120;
 constexpr double kIlluminatedStddevMin = 6.0;
 
@@ -40,8 +46,8 @@ enum class FrameKind {
   Dark,
 };
 
-FrameKind classifyFrame(const FrameStats& stats) {
-  if (isIlluminatedFrame(stats)) {
+FrameKind classifyFrame(const FrameStats& stats, double dark_baseline_mean) {
+  if (isIlluminatedFrame(stats, dark_baseline_mean)) {
     return FrameKind::Illuminated;
   }
   if (isDarkPulseFrame(stats)) {
@@ -131,8 +137,9 @@ FrameStats calculateFrameStats(const ImageRGB& frame) {
   return stats;
 }
 
-bool isIlluminatedFrame(const FrameStats& stats) {
-  return !stats.empty && stats.mean_val >= kIlluminatedMeanMin &&
+bool isIlluminatedFrame(const FrameStats& stats, double dark_baseline_mean) {
+  return !stats.empty && stats.mean_val >= kIlluminatedAbsFloorMean &&
+         stats.mean_val >= kIlluminatedDarkRatio * dark_baseline_mean &&
          stats.max_val >= kIlluminatedMaxMin && stats.stddev_val >= kIlluminatedStddevMin;
 }
 
@@ -154,10 +161,17 @@ PulseValidationResult validateIlluminationPulse(const std::vector<FrameStats>& f
   std::vector<int> dark_indices;
   std::vector<FrameKind> compressed_pattern;
 
+  double dark_baseline_mean = std::numeric_limits<double>::max();
+  for (const auto& frame : frames) {
+    if (!frame.empty) {
+      dark_baseline_mean = std::min(dark_baseline_mean, frame.mean_val);
+    }
+  }
+
   double brightest_illuminated_mean = 0.0;
   double darkest_pulse_mean = std::numeric_limits<double>::max();
   for (size_t i = 0; i < frames.size(); ++i) {
-    const FrameKind kind = classifyFrame(frames[i]);
+    const FrameKind kind = classifyFrame(frames[i], dark_baseline_mean);
     if (kind == FrameKind::Illuminated) {
       illuminated_indices.push_back(static_cast<int>(i));
       brightest_illuminated_mean = std::max(brightest_illuminated_mean, frames[i].mean_val);

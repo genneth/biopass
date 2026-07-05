@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <limits>
 #include <thread>
 
 #include "auth_config.h"
@@ -53,6 +54,10 @@ IRLivenessResult checkAntispoofByIRCamera(ICameraCaptureSession* ir_camera_sessi
   constexpr int kMaxIrFrameSelectionAttempts = 12;
   constexpr int kIrFrameSelectionIntervalMs = 50;
 
+  // Running dark baseline for relative illumination classification: the minimum
+  // frame mean observed so far, including the current frame.
+  double dark_baseline_mean = std::numeric_limits<double>::max();
+
   auto process_and_log_ir_frame = [&](const ImageRGB& frame,
                                       int attempt) -> ir_liveness::FrameStats {
     if (frame.empty()) {
@@ -60,6 +65,9 @@ IRLivenessResult checkAntispoofByIRCamera(ICameraCaptureSession* ir_camera_sessi
       return {};
     }
     const ir_liveness::FrameStats stats = ir_liveness::calculateFrameStats(frame);
+    if (!stats.empty) {
+      dark_baseline_mean = std::min(dark_baseline_mean, stats.mean_val);
+    }
 
     if (debug_enabled) {
       const std::string path =
@@ -85,7 +93,7 @@ IRLivenessResult checkAntispoofByIRCamera(ICameraCaptureSession* ir_camera_sessi
   try {
     ir_liveness::FrameStats ir_stats = ir_liveness::calculateFrameStats(ir_frame);
     for (int attempt = 0; attempt < kMaxLedWarmupRetries && !ir_frame.empty(); ++attempt) {
-      if (ir_liveness::isIlluminatedFrame(ir_stats)) {
+      if (ir_liveness::isIlluminatedFrame(ir_stats, dark_baseline_mean)) {
         if (attempt > 0) {
           spdlog::debug(
               "FaceAuth: IR liveness check — LED ready after {} "
@@ -119,7 +127,7 @@ IRLivenessResult checkAntispoofByIRCamera(ICameraCaptureSession* ir_camera_sessi
       pulse_stats.push_back(stats);
       const int pulse_frame_index = static_cast<int>(pulse_stats.size()) - 1;
 
-      const bool illuminated_frame = ir_liveness::isIlluminatedFrame(stats);
+      const bool illuminated_frame = ir_liveness::isIlluminatedFrame(stats, dark_baseline_mean);
       const bool dark_pulse_frame = ir_liveness::isDarkPulseFrame(stats);
       if (!illuminated_frame) {
         if (dark_pulse_frame) {

@@ -89,7 +89,7 @@ int main() {
   const auto pure_black_stats = calculateFrameStats(pure_black);
   const auto noise_black_stats = calculateFrameStats(noise_black);
 
-  failures += !expect(isIlluminatedFrame(illuminated_stats),
+  failures += !expect(isIlluminatedFrame(illuminated_stats, /*dark_baseline_mean=*/5.0),
                       "face-like bright IR image is classified as illuminated");
   failures += !expect(isDarkPulseFrame(structured_dark_stats),
                       "structured almost-black IR image is classified as a dark pulse");
@@ -130,6 +130,54 @@ int main() {
       validateIlluminationPulse(statsFor({structured_dark, illuminated, illuminated}));
   failures +=
       !expect(!dark_before_only.passed, "dark frame must be captured between illuminated frames");
+
+  // Relative illumination classification (molly-measured stats: flood torch lights the
+  // face, not the scene — bright means 28–38 with dark means 6–9).
+  biopass::ir_liveness::FrameStats molly_bright;
+  molly_bright.empty = false;
+  molly_bright.mean_val = 33.0;
+  molly_bright.max_val = 255;
+  molly_bright.stddev_val = 43.0;
+  molly_bright.tile_mean_stddev = 38.0;
+  molly_bright.tile_stddev_mean = 11.0;
+
+  failures += !expect(isIlluminatedFrame(molly_bright, 8.0),
+                      "molly-measured bright frame is illuminated vs its dark baseline");
+  failures += !expect(!isIlluminatedFrame(molly_bright, 33.0),
+                      "a frame is not illuminated relative to itself (no dark reference yet)");
+
+  auto dim_bright = molly_bright;
+  dim_bright.mean_val = 14.0;
+  failures += !expect(isIlluminatedFrame(dim_bright, 4.0),
+                      "dim-module bright frame passes via ratio plus floor");
+
+  auto below_floor = molly_bright;
+  below_floor.mean_val = 11.0;
+  failures += !expect(!isIlluminatedFrame(below_floor, 3.0),
+                      "frames below the absolute floor are never illuminated");
+
+  auto ambient = molly_bright;
+  ambient.mean_val = 100.0;
+  failures += !expect(!isIlluminatedFrame(ambient, 100.0),
+                      "static bright ambient scene is not a torch frame");
+
+  biopass::ir_liveness::FrameStats molly_dark;
+  molly_dark.empty = false;
+  molly_dark.mean_val = 9.0;
+  molly_dark.max_val = 37;
+  molly_dark.stddev_val = 4.8;
+  molly_dark.tile_mean_stddev = 4.0;
+  molly_dark.tile_stddev_mean = 1.9;
+
+  const auto molly_window =
+      validateIlluminationPulse({molly_bright, molly_dark, molly_bright});
+  failures += !expect(molly_window.passed,
+                      "measured molly bright-dark-bright window validates (was rejected by the "
+                      "absolute mean>=35 gate)");
+  failures += !expect(molly_window.illuminated_frame_count == 2,
+                      "both molly bright frames classify illuminated");
+  failures +=
+      !expect(molly_window.dark_frame_count == 1, "molly dark frame classifies dark");
 
   return failures == 0 ? 0 : 1;
 }
