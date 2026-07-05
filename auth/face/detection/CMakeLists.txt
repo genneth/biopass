@@ -1,4 +1,4 @@
-add_library(biopass_det SHARED
+add_library(biopass_det ${BIOPASS_INTERNAL_LIB_TYPE}
     face_detection.cc
     utils.cc
 )

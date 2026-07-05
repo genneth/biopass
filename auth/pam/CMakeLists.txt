@@ -32,4 +32,4 @@ target_link_libraries(biopass-helper
 )
 
 # Install rules
-install(TARGETS biopass-helper RUNTIME DESTINATION "/usr/bin")
+install(TARGETS biopass-helper RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

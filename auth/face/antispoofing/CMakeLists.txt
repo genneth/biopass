@@ -1,4 +1,4 @@
-add_library(biopass_as SHARED
+add_library(biopass_as ${BIOPASS_INTERNAL_LIB_TYPE}
     face_as.cc
     ir_liveness_analyzer.cc
     ir_camera_as.cc

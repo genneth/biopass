@@ -1,4 +1,4 @@
-add_library(biopass_reg SHARED
+add_library(biopass_reg ${BIOPASS_INTERNAL_LIB_TYPE}
     face_recognition.cc
 )
 set(FaceRecognition_INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR})

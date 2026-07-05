@@ -19,6 +19,13 @@ set(CMAKE_SKIP_BUILD_RPATH FALSE)
 # Dependencies Configuration
 include(Dependencies.cmake)
 
+option(BIOPASS_SHARED_INTERNAL_LIBS "Build biopass_{det,reg,as} as shared libraries" ON)
+if(BIOPASS_SHARED_INTERNAL_LIBS)
+    set(BIOPASS_INTERNAL_LIB_TYPE SHARED)
+else()
+    set(BIOPASS_INTERNAL_LIB_TYPE STATIC)
+endif()
+
 # Export Face Includes dynamically from Source
 set(FaceDetection_INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/face/detection)
 set(FaceRecognition_INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/face/recognition)
@@ -39,20 +46,22 @@ if(BUILD_TESTS)
     add_subdirectory(test/unit)
 endif()
 
-install(
-    TARGETS biopass_det biopass_reg biopass_as
-    COMPONENT applications
-    RUNTIME DESTINATION "/usr/bin"
-    LIBRARY DESTINATION "/usr/lib/biopass"
-)
+include(GNUInstallDirs)
+if(BIOPASS_SHARED_INTERNAL_LIBS)
+    install(
+        TARGETS biopass_det biopass_reg biopass_as
+        COMPONENT applications
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/biopass"
+    )
+endif()
 install(
     TARGETS biopass_pam
-    LIBRARY DESTINATION "/lib/security"
+    LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/security"
 )
-
-# Install ONNX Runtime libraries
-install(
-    DIRECTORY ${ONNXRUNTIME_LIB_DIR}/
-    DESTINATION "/usr/lib/biopass"
-    FILES_MATCHING PATTERN "*.so*"
-)
+if(NOT ONNXRUNTIME_SYSTEM)
+    install(
+        DIRECTORY ${ONNXRUNTIME_LIB_DIR}/
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/biopass"
+        FILES_MATCHING PATTERN "*.so*"
+    )
+endif()
