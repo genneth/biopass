@@ -28,7 +28,11 @@ struct PulseValidationResult {
 };
 
 FrameStats calculateFrameStats(const ImageRGB& frame);
-bool isIlluminatedFrame(const FrameStats& stats);
+// dark_baseline_mean: the minimum non-empty frame mean observed so far in the
+// current capture window, INCLUDING the current frame. A frame whose own mean
+// equals the baseline never classifies as illuminated — a darker reference frame
+// must be seen first (the alternating torch supplies one within ~2 frames).
+bool isIlluminatedFrame(const FrameStats& stats, double dark_baseline_mean);
 bool isDarkPulseFrame(const FrameStats& stats);
 PulseValidationResult validateIlluminationPulse(const std::vector<FrameStats>& frames);
 bool acceptedFramesBracketDarkPulse(const std::vector<FrameStats>& frames,
