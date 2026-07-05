@@ -1,5 +1,11 @@
 # Fedora RPM Packaging Implementation Plan
 
+> **Status: IMPLEMENTED 2026-07-05** — all 5 tasks executed (subagent-driven, per-task +
+> whole-slice review), deliverable `biopass-0^git20260705.a7bfa66-1.fc44.x86_64.rpm`.
+> Note: this work now lives on branch **`molly-packaging`** (the owner split the branch after
+> implementation; `molly-ir` below refers to what is now molly-packaging's base). Historical
+> document — the spec/script in `packaging/fedora/` are the operational source of truth.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A working, Fedora-conventions-clean `biopass` RPM built from the `molly-ir` branch, ready for rpm-ostree layering (install/PAM wiring is a later slice).
