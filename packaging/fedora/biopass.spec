@@ -1,6 +1,6 @@
 # Rebuild for a new snapshot: run packaging/fedora/make-tarball.sh (dev toolbox),
 # paste its two %%global lines below, add a changelog entry.
-%global commit      59a9732704b56472979ecece4de50675339e4418
+%global commit      a7bfa6650697c3c321b25c9d5c781336a29d7fe5
 %global shortcommit %(c=%{commit}; echo ${c:0:7})
 %global commitdate  20260705
 # Camera-capture pin — keep in sync with auth/Dependencies.cmake
@@ -86,6 +86,9 @@ rm -rf %{buildroot}%{_includedir}/openpnp-capture.h \
 %{_datadir}/%{name}/models/*.onnx
 
 %changelog
+* Sun Jul 05 2026 Gen Zhang <genneth@gmail.com> - 0^git20260705.a7bfa66-1
+- Final-review fixes: PAM module named at source (no %%install mv), fix
+  GNUInstallDirs include ordering, exclude PAM module from Provides
 * Sun Jul 05 2026 Gen Zhang <genneth@gmail.com> - 0^git20260705.59a9732-1
 - Initial package: molly-ir snapshot (IR unlock, pulse_only liveness)
 - System onnxruntime/yaml-cpp/spdlog/stb; static openpnp-capture (bundled)
