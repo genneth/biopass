@@ -7,8 +7,12 @@
 
 #include <CLI/CLI.hpp>
 #include <algorithm>
+#include <chrono>
+#include <filesystem>
 #include <iostream>
+#include <limits>
 #include <memory>
+#include <thread>
 #include <vector>
 
 #include "auth_config.h"
@@ -18,6 +22,7 @@
 #include "face_auth.h"
 #include "fingerprint_auth.h"
 #include "image_utils.h"
+#include "ir_liveness_analyzer.h"
 #include "stb_image_write.h"
 
 namespace {
@@ -284,6 +289,101 @@ int migrateConfig(const std::string& username) {
   return 0;
 }
 
+// Capture multi-pose IR face reference crops for enrollment. Uses the same
+// illuminated-frame selection as the IR liveness path so references are
+// captured under torch illumination only.
+int enrollIr(const std::string& cameraPath, const std::string& modelPath, int count,
+             std::string outputDir, float minAreaRatio) {
+  namespace irl = biopass::ir_liveness;
+  if (outputDir.empty()) {
+    const char* home = getenv("HOME");
+    if (!home) {
+      spdlog::error("HOME not set; pass --output-dir explicitly");
+      return 1;
+    }
+    outputDir = std::string(home) + "/.local/share/com.ticklab.biopass/faces";
+  }
+  std::filesystem::create_directories(outputDir);
+
+  auto session = biopass::openCameraSession(cameraPath, biopass::CameraCaptureFormat::V4L2Grey,
+                                            /*warmup_frames=*/5, /*timeout_ms=*/3000,
+                                            /*poll_interval_ms=*/10);
+  if (!session || !session->isOpen()) {
+    spdlog::error("Could not open IR camera '{}'", cameraPath);
+    return 1;
+  }
+
+  std::unique_ptr<FaceDetection> detector;
+  try {
+    detector = std::make_unique<FaceDetection>(modelPath);
+  } catch (const std::exception& e) {
+    spdlog::error("Failed to load detection model: {}", e.what());
+    return 1;
+  }
+
+  const std::vector<std::string> poses = {
+      "look STRAIGHT at the camera", "turn your head slightly LEFT",
+      "turn your head slightly RIGHT", "tilt your head slightly UP",
+      "tilt your head slightly DOWN"};
+  constexpr float kFaceConfMin = 0.45f;
+  double dark_baseline_mean = std::numeric_limits<double>::max();
+
+  for (int i = 0; i < count; ++i) {
+    std::cout << "\n[" << (i + 1) << "/" << count << "] " << poses[i % poses.size()]
+              << " — capturing in 2s..." << std::endl;
+    std::this_thread::sleep_for(std::chrono::seconds(2));
+
+    bool saved = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+    while (std::chrono::steady_clock::now() < deadline) {
+      ImageRGB frame = session->capture();
+      if (frame.empty()) {
+        continue;
+      }
+      const irl::FrameStats stats = irl::calculateFrameStats(frame);
+      if (!stats.empty) {
+        dark_baseline_mean = std::min(dark_baseline_mean, stats.mean_val);
+      }
+      if (!irl::isIlluminatedFrame(stats, dark_baseline_mean)) {
+        continue;
+      }
+
+      const std::vector<Detection> detections = detector->inference(frame);
+      const Detection* best = nullptr;
+      for (const auto& d : detections) {
+        if (d.conf >= kFaceConfMin && (!best || d.conf > best->conf)) {
+          best = &d;
+        }
+      }
+      if (!best) {
+        continue;
+      }
+      const float area_ratio =
+          static_cast<float>((best->box.x2 - best->box.x1) * (best->box.y2 - best->box.y1)) /
+          (static_cast<float>(frame.width) * static_cast<float>(frame.height));
+      if (area_ratio < minAreaRatio) {
+        std::cout << "  (move a little closer — face too small)" << std::endl;
+        continue;
+      }
+      const std::string path = outputDir + "/ir_" + std::to_string(i) + ".png";
+      if (!saveImage(path, best->image)) {
+        spdlog::error("Could not save {}", path);
+        return 1;
+      }
+      std::cout << "  captured (conf=" << best->conf << ", area=" << area_ratio << ") -> " << path
+                << std::endl;
+      saved = true;
+      break;
+    }
+    if (!saved) {
+      spdlog::error("Pose {}/{} not captured within 8s (no illuminated face)", i + 1, count);
+      return 1;
+    }
+  }
+  std::cout << "\nEnrolled " << count << " IR reference(s) in " << outputDir << std::endl;
+  return 0;
+}
+
 int main(int argc, char** argv) {
   CLI::App app{"Biopass Helper Tool"};
   app.require_subcommand(1, 1);
@@ -326,6 +426,17 @@ int main(int argc, char** argv) {
   migrate_cmd->add_option("--username,-u", migrateUsername, "Username to migrate")->required();
   migrate_cmd->group("");
 
+  std::string enrollCamera = "/dev/video2", enrollModel, enrollOut;
+  int enrollCount = 5;
+  float enrollMinArea = 0.03f;
+  auto enroll_cmd =
+      app.add_subcommand("enroll-ir", "Capture IR face reference crops for enrollment");
+  enroll_cmd->add_option("--camera,-c", enrollCamera, "IR camera device path");
+  enroll_cmd->add_option("--model,-m", enrollModel, "Detection model path")->required();
+  enroll_cmd->add_option("--count,-n", enrollCount, "Number of poses to capture");
+  enroll_cmd->add_option("--output-dir,-o", enrollOut, "Faces output dir (default: user faces dir)");
+  enroll_cmd->add_option("--min-area-ratio", enrollMinArea, "Minimum face bbox area ratio");
+
   try {
     app.parse(argc, argv);
   } catch (const CLI::ParseError& e) {
@@ -358,6 +469,10 @@ int main(int argc, char** argv) {
       return 1;
     }
     return migrateConfig(migrateUsername);
+  }
+
+  if (app.got_subcommand(enroll_cmd)) {
+    return enrollIr(enrollCamera, enrollModel, enrollCount, enrollOut, enrollMinArea);
   }
 
   spdlog::error("No valid subcommand provided");
